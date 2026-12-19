@@ -47,7 +47,7 @@ If the user has not connected the MCP, point them at: <https://www.remindlo.co.u
 | `list_campaigns` | Enumerate the user's SMS campaigns. | Read-only. |
 | `get_contact` | Fetch one contact by `id`, `phone` (E.164), or `email`. | Read-only. |
 | `list_contacts` | Search and filter contacts (pagination, tag filter, `is_recurrent` filter). | Read-only. |
-| `upsert_contact` | Create a new contact or update an existing one (matched by phone, then email). Optionally enrol in campaigns. | Writes. Not destructive — never deletes data. |
+| `upsert_contact` | Create a new contact or update an existing one (matched by phone, then email). Optionally enrol in campaigns (`campaign_ids`) or take the contact out of them (`remove_campaign_ids`). | Writes. Destructive only through `remove_campaign_ids`: it deletes the enrolment and the reminders from that campaign not yet sent, and nothing restores them. Never deletes the contact. |
 | `send_message` | Send a one-time SMS to a contact. Paid plans only. | Writes + sends SMS. Costs the user money (£0.15–£0.18/segment, depending on pack size). Pass `idempotency_key` (a new UUID per message) so a retry cannot send twice. |
 | `list_messages` | Read sent and received messages: delivery status, whether each was billed, and where it came from (campaign, reply, one-off). Filter by `message_id`, `contact_id` or `status`. | Read-only. Check it before resending a message that was sent without an `idempotency_key`. |
 | `preview_message` | Show what a template says to one contact with its variables filled in, and what it costs: SMS credits, length, standard alphabet or Unicode (and which characters force Unicode), variables with no data for that contact, placeholders that are not variables. Takes `template_id` (campaigns list it) or `template_text` (a draft). | Read-only. Sends nothing, costs nothing, every plan. |
@@ -68,6 +68,7 @@ Decision tree for common requests:
   - **Visit added in Remindlo:** cancel it in the dashboard (the contact's list of visits). Its queued reminders are removed straight away.
   - **Visit synced from a connected calendar (Google, Outlook, ICS feed):** cancel the event in that calendar. Remindlo picks up the cancellation on its next sync, usually within 5–10 minutes but sometimes later, and only then removes the queued reminders, so one due in the meantime can still go out.
   - Either way, a message that has already been sent cannot be withdrawn.
+- **"Stop the MOT reminders for Tom"** (one campaign, the customer stays) → find the contact, `list_campaigns` for the campaign id, then `upsert_contact` with Tom's `phone` or `email` and `remove_campaign_ids: [...]`. The reply lists each campaign as `removed` (with how many waiting reminders were cancelled), `not_enrolled`, or `failed`. Tell the user two things: a message already sent, or being sent at that moment, is not recalled; and if Tom's visits come from a connected calendar and the campaign has auto-enrol on, his next synced appointment enrols him again. For that case, or when Tom wants no messages at all, record the opt-out with `marketing_consent: false` instead: that stops every campaign and stays put.
 
 ## Phone number format
 

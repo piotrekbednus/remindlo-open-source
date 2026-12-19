@@ -4,6 +4,24 @@ All notable changes to `@remindlo/mcp-server`.
 
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0]
+
+### Added
+
+- **`remove_campaign_ids` on `upsert_contact`.** Takes a contact out of
+  campaigns: deletes the enrolment and that campaign's reminders not yet sent.
+  The result lists each campaign as `removed`, `not_enrolled` or `failed`.
+  Calendar sync can enrol the contact again while the campaign has auto-enrol
+  on.
+
+### Changed
+
+- **`upsert_contact` now sets `destructiveHint: true`**, because a removal
+  cannot be undone. Clients may ask for confirmation before any
+  `upsert_contact` call. It is still idempotent.
+
+The remote server at `mcp.remindlo.co.uk` has the same changes.
+
 ## [1.4.0]
 
 ### Added

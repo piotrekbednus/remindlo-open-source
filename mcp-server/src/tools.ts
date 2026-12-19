@@ -29,6 +29,11 @@ import {
  * an `idempotency_key`. The key is optional and the hint describes the tool, so
  * the hint stays false.
  *
+ * `upsert_contact` says `destructiveHint: true` because of
+ * `remove_campaign_ids`: removal deletes the enrolment and the reminders still
+ * waiting to go, and nothing puts them back. It stays idempotent, since a
+ * second removal finds nothing and reports `not_enrolled`.
+ *
  * The read tools also say `destructiveHint: false`, although the spec calls it
  * meaningful only when `readOnlyHint` is false. OpenAI's plugin scanner fills
  * in the default (`true`) regardless and labels such a tool both read-only
@@ -55,11 +60,11 @@ export const tools: Tool[] = [
     {
         name: "upsert_contact",
         description:
-            "Create or update a contact in Remindlo. If a contact with the same phone or email exists, it will be updated. Optionally enrols the contact in campaigns. Campaign messages are only sent to contacts whose marketing_consent is true; the field records that the customer agreed to receive messages.",
+            "Create or update a contact in Remindlo. If a contact with the same phone or email exists, it will be updated. Optionally enrols the contact in campaigns, or removes it from campaigns: removal deletes the enrolment and any reminder from that campaign still waiting to be sent, and is the way to stop reminders for one person without deleting the contact. Calendar sync can enrol the contact again on its next appointment while the campaign has auto-enrol on. Campaign messages are only sent to contacts whose marketing_consent is true; the field records that the customer agreed to receive messages.",
         annotations: {
             title: "Create or update a contact",
             readOnlyHint: false,
-            destructiveHint: false,
+            destructiveHint: true,
             idempotentHint: true,
             openWorldHint: false,
         },
@@ -102,7 +107,13 @@ export const tools: Tool[] = [
                     type: "array",
                     items: { type: "string" },
                     description:
-                        "Campaign IDs to auto-enrol the contact, as returned when listing campaigns.",
+                        "Campaign IDs to enrol the contact in, as returned when listing campaigns.",
+                },
+                remove_campaign_ids: {
+                    type: "array",
+                    items: { type: "string" },
+                    description:
+                        "Campaign IDs to remove the contact from. Deletes the enrolment and the reminders from that campaign not yet sent; a message already sent or being sent right now is not recalled. A campaign cannot be in both campaign_ids and remove_campaign_ids. The response lists each campaign as removed, not_enrolled or failed.",
                 },
                 tags: {
                     type: "array",
@@ -361,6 +372,7 @@ export async function handleToolCall(
                 tags: args.tags as string[] | undefined,
                 custom_fields: args.custom_fields as Record<string, unknown> | undefined,
                 campaign_ids: args.campaign_ids as string[] | undefined,
+                remove_campaign_ids: args.remove_campaign_ids as string[] | undefined,
                 is_recurrent: args.is_recurrent as boolean | undefined,
                 recurrent_interval_value: args.recurrent_interval_value as number | undefined,
                 recurrent_interval_unit: args.recurrent_interval_unit as

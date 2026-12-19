@@ -89,6 +89,7 @@ Create or update a contact. If a contact with the same phone or email exists, it
 - `next_due_at` - Next appointment in ISO 8601. Use `YYYY-MM-DD` for an all-day entry, or full datetime `YYYY-MM-DDTHH:mm:ssZ` (e.g. `2026-03-15T14:30:00Z`) to set a specific time. A date, or a time without an offset, is read in the business's own time zone.
 - `last_service_at` - Date of the last visit, ISO 8601, read the same way
 - `campaign_ids` - Array of campaign IDs to enrol the contact in
+- `remove_campaign_ids` - Array of campaign IDs to take the contact out of. Deletes the enrolment and that campaign's reminders not yet sent; a message already sent, or being sent at that moment, is not recalled. The same campaign cannot be in both lists. Calendar sync can enrol the contact again on its next appointment while the campaign has auto-enrol on; to stop all campaign messages for good, set `marketing_consent` to `false`.
 - `tags` - Array of tags
 - `note` - Notes about the contact
 - `custom_fields` - Custom data as key-value pairs
@@ -97,6 +98,7 @@ Create or update a contact. If a contact with the same phone or email exists, it
 
 ```
 Example: "Add John Smith, phone +447912345678, to the Birthday campaign"
+Example: "Stop the MOT reminders for John Smith"
 ```
 
 ### get_contact
@@ -261,13 +263,17 @@ action that costs money:
 | `list_contacts` | yes | — | — | no |
 | `list_messages` | yes | — | — | no |
 | `preview_message` | yes | — | — | no |
-| `upsert_contact` | no | no | **yes** | no |
+| `upsert_contact` | no | **yes** | **yes** | no |
 | `send_message` | no | no | **no** | yes |
 
 The one worth reading twice is `send_message`: without an `idempotency_key`,
 every call sends and bills another SMS. The key is optional, so the tool is
 still marked as not idempotent. After a timeout, retry with the same key; if the
 call had no key, check `list_messages` before sending again.
+
+`upsert_contact` is marked destructive because of `remove_campaign_ids`: the
+enrolment and the waiting reminders it deletes cannot be restored. It never
+deletes the contact.
 
 Annotations are hints. A client may ignore them, so they are not a substitute
 for confirming a send with the user.

@@ -161,6 +161,32 @@ describe('upsertContact', () => {
   });
 });
 
+describe('upsertContact campaign removal', () => {
+  const saved = { success: true, contact_id: 'c1', action: 'updated', contact: { id: 'c1' } };
+  const input = { email: 'a@b.test', remove_campaign_ids: ['camp-1', 'camp-2'] };
+
+  test('reports the outcome for each campaign', async () => {
+    stubFetch({
+      ...saved,
+      removals: [
+        { campaign_id: 'camp-1', status: 'removed', queued_messages_deleted: 2 },
+        { campaign_id: 'camp-2', status: 'failed', reason: 'campaign_not_found', queued_messages_deleted: 0 },
+      ],
+    });
+    const text = textOf(await new RemindloClient('k').upsertContact(input));
+    assert.match(text, /camp-1: removed, 2 waiting reminder\(s\) cancelled/);
+    assert.match(text, /camp-2: failed \(campaign_not_found\)/);
+    assert.match(text, /Calendar sync can enrol this contact again/);
+  });
+
+  test('a repeated removal does not claim anything was removed', async () => {
+    stubFetch({ ...saved, removals: [{ campaign_id: 'camp-1', status: 'not_enrolled', queued_messages_deleted: 0 }] });
+    const text = textOf(await new RemindloClient('k').upsertContact(input));
+    assert.match(text, /camp-1: not_enrolled/);
+    assert.doesNotMatch(text, /cancelled|Calendar sync/);
+  });
+});
+
 describe('listContacts', () => {
   test('sends is_recurrent, including an explicit false', async () => {
     const calls = stubFetch({ success: true, contacts: [] });

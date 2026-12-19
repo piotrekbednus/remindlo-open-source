@@ -50,6 +50,7 @@ export interface UpsertContactInput {
     tags?: string[];
     custom_fields?: Record<string, unknown>;
     campaign_ids?: string[];
+    remove_campaign_ids?: string[];
     is_recurrent?: boolean;
     recurrent_interval_value?: number;
     recurrent_interval_unit?: "days" | "months" | "years";
@@ -254,6 +255,12 @@ export class RemindloClient {
             action: string;
             contact: Contact;
             enrollments?: Array<{ campaign_id: string; status: string; reason?: string }>;
+            removals?: Array<{
+                campaign_id: string;
+                status: string;
+                reason?: string;
+                queued_messages_deleted?: number;
+            }>;
         }>("/contacts", {
             method: "POST",
             body: JSON.stringify(input),
@@ -303,6 +310,21 @@ export class RemindloClient {
                 if (e.reason) {
                     text += ` (${e.reason})`;
                 }
+            }
+        }
+
+        if (data.removals && data.removals.length > 0) {
+            text += "\n\nRemoved from campaigns:";
+            for (const r of data.removals) {
+                text += `\n- ${r.campaign_id}: ${r.status}`;
+                if (r.reason) text += ` (${r.reason})`;
+                if (r.queued_messages_deleted) {
+                    text += `, ${r.queued_messages_deleted} waiting reminder(s) cancelled`;
+                }
+            }
+            if (data.removals.some((r) => r.status === "removed")) {
+                text +=
+                    "\nCalendar sync can enrol this contact again on its next appointment while a campaign has auto-enrol on.";
             }
         }
 

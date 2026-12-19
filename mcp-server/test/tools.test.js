@@ -116,10 +116,11 @@ describe('safety annotations', () => {
     }
   });
 
-  test('neither writing tool destroys data', () => {
-    for (const name of ['upsert_contact', 'send_message']) {
-      assert.equal(byName(name).annotations.destructiveHint, false);
-    }
+  test('only upsert_contact is destructive', () => {
+    // remove_campaign_ids deletes an enrolment and its waiting reminders, and
+    // nothing restores them. send_message adds a message and removes nothing.
+    assert.equal(byName('upsert_contact').annotations.destructiveHint, true);
+    assert.equal(byName('send_message').annotations.destructiveHint, false);
   });
 
   test('upsert_contact is idempotent, send_message is not', () => {
@@ -177,6 +178,21 @@ describe('handleToolCall validation', () => {
   test('send_message reports a missing body', async () => {
     const result = await withForbiddenFetch(() => handleToolCall('send_message', { contact_id: 'c1' }, 'k'));
     assert.match(textOf(result), /body is required/);
+  });
+
+  test('upsert_contact passes remove_campaign_ids on', async () => {
+    const original = globalThis.fetch;
+    let sent;
+    globalThis.fetch = async (url, options) => {
+      sent = JSON.parse(options.body);
+      return { status: 200, json: async () => ({ success: true, contact_id: 'c1', contact: { id: 'c1' } }) };
+    };
+    try {
+      await handleToolCall('upsert_contact', { email: 'a@b.test', remove_campaign_ids: ['camp-1'] }, 'k');
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.deepEqual(sent, { email: 'a@b.test', remove_campaign_ids: ['camp-1'] });
   });
 
   test('send_message passes idempotency_key on, and omits it when not given', async () => {
