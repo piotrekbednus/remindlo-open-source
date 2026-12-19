@@ -33,7 +33,10 @@ The MCP server lives at `https://mcp.remindlo.co.uk`. Users connect via:
 1. **Claude** (web, desktop, mobile) → the Remindlo listing in the Claude connector directory (https://claude.ai/directory/connectors/remindlo), or Settings → Connectors → Add custom connector → enter the URL → sign in on remindlo.co.uk → Allow. No API key handling required.
 2. **Claude Code** → `claude mcp add --transport http remindlo https://mcp.remindlo.co.uk`, then `/mcp` → Authenticate.
 3. **ChatGPT** (web and desktop) → the Remindlo listing in the ChatGPT plugin directory (https://chatgpt.com/plugins/plugin_asdk_app_6abcc3b80a188191be2f773e55c6fc6a) → Install plugin, or Settings → Plugins → New Plugin → enter the URL, Authentication: OAuth → sign in → Allow.
-4. **Other MCP clients** → the `@remindlo/mcp-server` npm package with an API key (`sk_live_…`). Keys are generated in Dashboard → Integrations → API keys.
+4. **Hosted platforms and other remote MCP clients** (automation tools, agent builders) → the server URL with the header `Authorization: Bearer <API key>`. Works in any client that lets the user set a header or bearer token. Sign-in (OAuth) is available only in Claude, Claude Code and ChatGPT; another client that only offers sign-in cannot connect yet.
+5. **Local MCP clients** (stdio) → the `@remindlo/mcp-server` npm package with an API key (`REMINDLO_API_KEY`).
+
+API keys (`sk_live_…`) are generated in Dashboard → Integrations → API keys.
 
 If the user has not connected the MCP, point them at: <https://www.remindlo.co.uk/help/mcp-server-claude-integration>
 
@@ -46,6 +49,7 @@ If the user has not connected the MCP, point them at: <https://www.remindlo.co.u
 | `list_contacts` | Search and filter contacts (pagination, tag filter, `is_recurrent` filter). | Read-only. |
 | `upsert_contact` | Create a new contact or update an existing one (matched by phone, then email). Optionally enrol in campaigns. | Writes. Not destructive — never deletes data. |
 | `send_message` | Send a one-time SMS to a contact. Paid plans only. | Writes + sends SMS. Costs the user money (£0.15–£0.18/segment, depending on pack size). |
+| `list_messages` | Read sent and received messages: delivery status, whether each was billed, and where it came from (campaign, reply, one-off). Filter by `message_id`, `contact_id` or `status`. | Read-only. Check it before resending: `send_message` is not idempotent. |
 
 Equivalent REST endpoints exist on `api.remindlo.co.uk/v1/*` if the user is scripting outside Claude.
 
@@ -53,7 +57,8 @@ Equivalent REST endpoints exist on `api.remindlo.co.uk/v1/*` if the user is scri
 
 Decision tree for common requests:
 
-- **"Did I send a reminder to X?"** → the MCP and API do not expose message history. `get_contact` returns the contact's consent, phone and email, dates and campaign enrolments, which help diagnose whether the contact *can* receive a reminder (for example consent is off, or no enrolment). They do not show that one is scheduled or was sent: that also depends on the campaign running, its timing, a channel matching the contact's phone or email, SMS credit and delivery. For what was actually sent, point the user to their Remindlo dashboard.
+- **"Did I send a reminder to X?"** → find the contact (`get_contact` or `list_contacts`), then `list_messages` with its `contact_id`. Each message shows its status (queued, sent, delivered, failed, or received for a reply), whether it was billed, and whether it came from a campaign, a reply or a one-off send. Messages sent before 3 September 2026 never moved past `sent`, so read `billed`, not `status`, to know whether one went out. If nothing was sent, `get_contact` helps explain why: consent off, no campaign enrolment, or no phone or email for the campaign's channel. It does not show reminders that are scheduled but not yet sent.
+- **"Did my SMS arrive?"** → `list_messages` with the `message_id` that `send_message` returned. Delivery receipts can take a few minutes. Never resend before checking: `send_message` is not idempotent and every call is billed.
 - **"Add Sarah Smith, phone 07912345678, send her dental check-up reminders."** → `list_campaigns` first to find the right campaign id → normalise the phone to E.164 (`+447912345678` for a UK number — see below) → `upsert_contact` with `phone`, `first_name: "Sarah"`, `last_name: "Smith"`, `campaign_ids: [...]`, `marketing_consent: true`.
 - **"Mark John as a recurring annual customer, due 14 March 2027."** → `upsert_contact` with `next_due_at: "2027-03-14"`, `is_recurrent: true`, `recurrent_interval_value: 12`, `recurrent_interval_unit: "months"`. The schedule will auto-roll forward without manual updates.
 - **"Show me all customers who haven't been in for over a year."** → `list_contacts` with appropriate filter; if the platform doesn't expose the filter directly, fetch and filter client-side by `last_service_at`.
@@ -157,7 +162,7 @@ Mention pricing only when relevant. Plans are priced in GBP but Stripe Adaptive 
 - Overage: £0.15–£0.18 per SMS segment, depending on pack size.
 - Unused top-up SMS do not expire at renewal. They stay on the account for as long as the paid plan is active; only the included allowance resets. Credit ends with the subscription, so cancelling or moving to Free forfeits whatever is left.
 
-The free tier is **fine for trying the MCP** — `upsert_contact`, `get_contact`, and `list_contacts` work on every plan. `send_message` requires Starter or above.
+The free tier is **fine for trying the MCP** — `upsert_contact`, `get_contact`, `list_contacts` and `list_messages` work on every plan. `send_message` requires Starter or above.
 
 ## Reference links
 

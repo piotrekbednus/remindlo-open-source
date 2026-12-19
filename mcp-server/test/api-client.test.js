@@ -169,3 +169,87 @@ describe('listContacts', () => {
     assert.match(text, /- Unknown \(ID: c2\)/);
   });
 });
+
+describe('listMessages', () => {
+  const message = {
+    id: 'm1',
+    contact_id: 'c1',
+    campaign_id: null,
+    direction: 'outbound',
+    channel: 'sms',
+    status: 'delivered',
+    address: '+447700900123',
+    body: 'See you at 2pm',
+    parts: 1,
+    billed: true,
+    error_code: null,
+    created_at: '2026-12-19T00:00:05+00:00',
+    sent_at: '2026-12-19T00:00:07+00:00',
+    delivered_at: '2026-12-19T00:01:12+00:00',
+    failed_at: null,
+  };
+
+  test('looks up one message on the path, ignoring the other filters', async () => {
+    const calls = stubFetch({ success: true, message });
+    const text = textOf(await new RemindloClient('k').listMessages({ message_id: 'm1', status: 'sent' }));
+
+    assert.equal(calls[0].url, 'https://api.remindlo.co.uk/v1/messages/m1');
+    assert.match(text, /Status: delivered/);
+    assert.match(text, /To: \+447700900123 \(contact c1\)/);
+    assert.match(text, /Billed: yes, 1 SMS segment/);
+    assert.match(text, /Source: one-off message/);
+    // A message sent at midnight is not an all-day entry: keep the time.
+    assert.match(text, /Sent: 2026-12-19 00:00 UTC/);
+  });
+
+  test('sends filters on the query string, with a default limit of 20', async () => {
+    const calls = stubFetch({ success: true, messages: [] });
+    const client = new RemindloClient('k');
+    await client.listMessages({});
+    const text = textOf(await client.listMessages({ contact_id: 'c1', status: 'failed', limit: 5, offset: 10 }));
+
+    assert.equal(calls[0].url, 'https://api.remindlo.co.uk/v1/messages?limit=20');
+    assert.equal(
+      calls[1].url,
+      'https://api.remindlo.co.uk/v1/messages?contact_id=c1&status=failed&limit=5&offset=10',
+    );
+    assert.match(text, /No messages found/);
+  });
+
+  test('a failed message can still be billed, and paging is explained', async () => {
+    stubFetch({
+      success: true,
+      messages: [
+        { ...message, status: 'failed', error_code: '30003', campaign_id: 'camp-1' },
+        { ...message, id: 'm2', direction: 'inbound', status: 'received', billed: false },
+      ],
+      pagination: { total: 7, limit: 2, offset: 2, has_more: true },
+    });
+    const text = textOf(await new RemindloClient('k').listMessages({ limit: 2, offset: 2 }));
+
+    assert.match(text, /Found 7 message\(s\) \(showing 2\)/);
+    assert.match(text, /Status: failed \(error 30003\)/);
+    assert.match(text, /Billed: yes/);
+    assert.match(text, /Source: campaign camp-1/);
+    assert.match(text, /From: \+447700900123/);
+    assert.match(text, /Source: reply/);
+    assert.equal(text.match(/Billed:/g).length, 1);
+    assert.match(text, /Use offset=4/);
+  });
+
+  test('surfaces an API error', async () => {
+    stubFetch({ success: false, error: { code: 'MESSAGE_NOT_FOUND', message: 'Message not found' } });
+    const text = textOf(await new RemindloClient('k').listMessages({ message_id: 'nope' }));
+    assert.match(text, /Error: Message not found/);
+  });
+});
+
+describe('sendMessage', () => {
+  test('says the SMS was accepted, not delivered, and how to check', async () => {
+    stubFetch({ success: true, message_id: 'm1', status: 'queued', parts: 1 });
+    const text = textOf(await new RemindloClient('k').sendMessage({ contact_id: 'c1', body: 'Hi' }));
+    assert.match(text, /accepted for sending/);
+    assert.match(text, /Message ID: m1/);
+    assert.match(text, /list_messages/);
+  });
+});

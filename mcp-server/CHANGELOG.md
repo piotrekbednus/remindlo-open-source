@@ -4,6 +4,32 @@ All notable changes to `@remindlo/mcp-server`.
 
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0]
+
+### Added
+
+- **`list_messages`.** Reads sent and received messages with their delivery
+  status, whether each was billed, and where it came from (campaign, reply or
+  one-off). Filter by `message_id`, `contact_id` or `status`. Read-only, and
+  available on every plan. The remote server at `mcp.remindlo.co.uk` has the
+  same tool.
+
+### Changed
+
+- **`send_message` no longer says "SMS sent successfully".** The API has only
+  accepted the message at that point, so the result now says so and points to
+  `list_messages` for delivery. Its description also says to check the
+  contact's recent messages before sending again after an unclear result.
+
+## [1.2.3]
+
+### Changed
+
+- **README says when you do not need this package.** Claude, Claude Code and
+  ChatGPT connect to the hosted server at `mcp.remindlo.co.uk` by signing in,
+  and hosted platforms can connect to it with `Authorization: Bearer <API key>`.
+  The package is for clients that run MCP servers locally. No code changes.
+
 ## [1.2.2]
 
 ### Changed

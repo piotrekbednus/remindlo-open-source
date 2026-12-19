@@ -9,6 +9,7 @@ import {
     GetContactParams,
     ListContactsParams,
     SendMessageInput,
+    ListMessagesParams,
 } from "./api-client.js";
 
 /**
@@ -165,7 +166,7 @@ export const tools: Tool[] = [
     {
         name: "send_message",
         description:
-            "Send a one-time SMS message to a contact. The contact must have a phone number. Not idempotent: each call sends and bills a separate SMS. Requires a paid plan; on the free plan the call returns an error. The message body must not exceed 1600 characters. Docs: https://www.remindlo.co.uk/help/mcp-server-claude-integration",
+            "Send a one-time SMS message to a contact. The contact must have a phone number. Not idempotent: each call sends and bills a separate SMS, so after a timeout or an unclear result, check the contact's recent messages before sending again. Requires a paid plan; on the free plan the call returns an error. The message body must not exceed 1600 characters. Docs: https://www.remindlo.co.uk/help/mcp-server-claude-integration",
         annotations: {
             title: "Send a one-off SMS",
             readOnlyHint: false,
@@ -189,6 +190,46 @@ export const tools: Tool[] = [
                 },
             },
             required: ["contact_id", "body"],
+        },
+    },
+    {
+        name: "list_messages",
+        description:
+            "List messages to and from contacts, newest first, with their delivery status and whether they were billed. Shows whether an SMS went out and was delivered (by message_id), and what a contact has received from campaigns (by contact_id). Available on every plan.",
+        annotations: {
+            title: "List messages and delivery status",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+        },
+        inputSchema: {
+            type: "object",
+            properties: {
+                message_id: {
+                    type: "string",
+                    description:
+                        "One message's UUID, as returned when an SMS is sent. When given, the other filters are ignored.",
+                },
+                contact_id: {
+                    type: "string",
+                    description: "Only messages to or from this contact (UUID).",
+                },
+                status: {
+                    type: "string",
+                    enum: ["queued", "sent", "delivered", "failed", "received"],
+                    description:
+                        "Only messages in this status. 'sent' means accepted by the carrier with no delivery receipt yet; some carriers never send one.",
+                },
+                limit: {
+                    type: "number",
+                    description: "Maximum number of results (default 20, max 100)",
+                },
+                offset: {
+                    type: "number",
+                    description: "Number of results to skip for pagination",
+                },
+            },
+            required: [],
         },
     },
     {
@@ -355,6 +396,17 @@ export async function handleToolCall(
 
             const input: SendMessageInput = { contact_id, body };
             return await client.sendMessage(input);
+        }
+
+        case "list_messages": {
+            const params: ListMessagesParams = {
+                message_id: args.message_id as string | undefined,
+                contact_id: args.contact_id as string | undefined,
+                status: args.status as ListMessagesParams["status"],
+                limit: args.limit as number | undefined,
+                offset: args.offset as number | undefined,
+            };
+            return await client.listMessages(params);
         }
 
         case "list_contacts": {

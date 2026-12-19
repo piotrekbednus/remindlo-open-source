@@ -78,6 +78,43 @@ export interface SendMessageInput {
     body: string;
 }
 
+export type MessageStatus = "queued" | "sent" | "delivered" | "failed" | "received";
+
+export interface Message {
+    id: string;
+    contact_id: string | null;
+    campaign_id: string | null;
+    direction: "outbound" | "inbound";
+    channel: "sms" | "email";
+    status: MessageStatus;
+    address: string | null;
+    body: string;
+    parts: number;
+    /** Read from sent_at by the API, so a billed message can still be `failed`. */
+    billed: boolean;
+    error_code: string | null;
+    created_at: string;
+    sent_at: string | null;
+    delivered_at: string | null;
+    failed_at: string | null;
+}
+
+export interface ListMessagesParams {
+    message_id?: string;
+    contact_id?: string;
+    status?: MessageStatus;
+    limit?: number;
+    offset?: number;
+}
+
+const MESSAGE_STATUS_TEXT: Record<MessageStatus, string> = {
+    queued: "queued, not yet with the carrier",
+    sent: "sent, no delivery receipt yet",
+    delivered: "delivered",
+    failed: "failed",
+    received: "received",
+};
+
 type ApiResponse<T> = {
     success: boolean;
     error?: {
@@ -402,10 +439,105 @@ export class RemindloClient {
             content: [
                 {
                     type: "text",
-                    text: `SMS sent successfully!\nMessage ID: ${data.message_id}\nStatus: ${data.status || "queued"}\nSMS parts: ${data.parts ?? "unknown"}`,
+                    text: `SMS accepted for sending.\nMessage ID: ${data.message_id}\nStatus: ${data.status || "queued"}\nSMS parts: ${data.parts ?? "unknown"}\nTo check delivery, call list_messages with this message_id.`,
                 },
             ],
         };
+    }
+
+    /**
+     * One message (message_id) or a filtered page of them, newest first.
+     * The default page is smaller than the REST API's 50, as on the remote
+     * server: every message is several lines in chat.
+     */
+    async listMessages(
+        params: ListMessagesParams
+    ): Promise<{ content: Array<{ type: string; text: string }> }> {
+        let endpoint: string;
+        if (params.message_id) {
+            endpoint = `/messages/${encodeURIComponent(params.message_id)}`;
+        } else {
+            const queryParams = new URLSearchParams();
+            if (params.contact_id) queryParams.set("contact_id", params.contact_id);
+            if (params.status) queryParams.set("status", params.status);
+            queryParams.set("limit", String(params.limit ?? 20));
+            if (params.offset) queryParams.set("offset", String(params.offset));
+            endpoint = `/messages?${queryParams.toString()}`;
+        }
+
+        const data = await this.request<{
+            message: Message;
+            messages: Message[];
+            pagination: { total: number; limit: number; offset: number; has_more: boolean };
+        }>(endpoint);
+
+        if (!data.success) {
+            return {
+                content: [
+                    {
+                        type: "text",
+                        text: `Error: ${data.error?.message || "Failed to list messages"}`,
+                    },
+                ],
+            };
+        }
+
+        if (params.message_id) {
+            return {
+                content: [
+                    {
+                        type: "text",
+                        text: data.message
+                            ? this.formatMessage(data.message)
+                            : "Error: No message data in response",
+                    },
+                ],
+            };
+        }
+
+        const messages = data.messages || [];
+        if (messages.length === 0) {
+            return {
+                content: [{ type: "text", text: "No messages found matching your criteria." }],
+            };
+        }
+
+        const pagination = data.pagination;
+        let text = `Found ${pagination?.total ?? messages.length} message(s)`;
+        if (pagination?.has_more) text += ` (showing ${messages.length})`;
+        text += `:\n\n${messages.map((m) => this.formatMessage(m)).join("\n\n")}`;
+        if (pagination?.has_more) {
+            text += `\n\nUse offset=${pagination.offset + pagination.limit} to see more.`;
+        }
+
+        return { content: [{ type: "text", text }] };
+    }
+
+    private formatMessage(m: Message): string {
+        // Message times are exact instants, so midnight keeps its time here.
+        const when = (iso: string) => this.formatTimestamp(iso, false);
+        const inbound = m.direction === "inbound";
+
+        let text = `Message ${m.id}`;
+        text += `\nStatus: ${MESSAGE_STATUS_TEXT[m.status] ?? m.status}`;
+        if (m.error_code) text += ` (error ${m.error_code})`;
+        text += `\n${inbound ? "From" : "To"}: ${m.address ?? "unknown"}`;
+        if (m.contact_id) text += ` (contact ${m.contact_id})`;
+        text += `\nCreated: ${when(m.created_at)}`;
+        if (m.sent_at) text += `\nSent: ${when(m.sent_at)}`;
+        if (m.delivered_at) text += `\nDelivered: ${when(m.delivered_at)}`;
+        if (m.failed_at) text += `\nFailed: ${when(m.failed_at)}`;
+        if (m.channel === "sms" && !inbound) {
+            text += `\nBilled: ${m.billed ? `yes, ${m.parts} SMS segment(s)` : "no"}`;
+        }
+        const source = m.campaign_id
+            ? `campaign ${m.campaign_id}`
+            : inbound
+              ? "reply"
+              : "one-off message";
+        text += `\nSource: ${source}`;
+        text += `\nText: ${m.body}`;
+        return text;
     }
 
     /**
@@ -424,13 +556,13 @@ export class RemindloClient {
      * Mildly ugly but unambiguous; fixing properly needs the API to
      * expose tenant locale.
      */
-    private formatTimestamp(iso: string): string {
+    private formatTimestamp(iso: string, midnightIsAllDay = true): string {
         const m = iso.match(
             /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):\d{2}(?:\.\d+)?(Z|[+-]\d{2}:\d{2})?$/,
         );
         if (!m) return iso;
         const [, date, hh, mm] = m;
-        if (hh === "00" && mm === "00") return date;
+        if (midnightIsAllDay && hh === "00" && mm === "00") return date;
         return `${date} ${hh}:${mm} UTC`;
     }
 

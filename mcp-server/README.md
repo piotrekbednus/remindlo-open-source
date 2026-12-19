@@ -3,6 +3,21 @@
 MCP (Model Context Protocol) server for [Remindlo](https://www.remindlo.co.uk) SMS Reminder API.
 Enables Claude Desktop and other AI assistants to manage contacts and SMS campaigns directly.
 
+## Do you need this package?
+
+This package runs the server on your computer (stdio). Remindlo also hosts the
+same tools at `https://mcp.remindlo.co.uk`, which needs no install:
+
+| Where you use it | How to connect |
+|---|---|
+| Claude, Claude Code, ChatGPT | Add `https://mcp.remindlo.co.uk` and sign in with your Remindlo account. No API key. |
+| Hosted platforms (automation tools, agent builders) that let you set a header | Add `https://mcp.remindlo.co.uk` with the header `Authorization: Bearer <API key>`. |
+| Other MCP clients that run servers locally | Use this package, as below. |
+
+Sign-in works only in Claude, Claude Code and ChatGPT. Any other client needs an
+API key, either in a header or with this package. Setup guide:
+https://www.remindlo.co.uk/help/mcp-server-claude-integration
+
 ## Installation
 
 ### Claude Desktop
@@ -111,6 +126,23 @@ Example: "Send an SMS to John Smith saying his appointment is confirmed for tomo
 
 > **Note:** This feature is only available on paid plans. Free plan users will receive an error.
 
+### list_messages
+
+List messages to and from contacts, newest first, with delivery status and whether each was billed. Works on every plan.
+
+**All parameters are optional**:
+- `message_id` - One message, by the ID `send_message` returned. The other filters are then ignored.
+- `contact_id` - Only messages to or from this contact
+- `status` - `queued`, `sent`, `delivered`, `failed` or `received`. `sent` means accepted by the carrier with no delivery receipt yet; some carriers never send one.
+- `limit` - Max results (default 20, max 100)
+- `offset` - Skip N results for pagination
+
+```
+Example: "Did the SMS I just sent to John Smith arrive?"
+```
+
+Times are shown in UTC.
+
 ### list_contacts
 
 Search and list contacts with filtering and pagination.
@@ -207,12 +239,14 @@ action that costs money:
 | `list_campaigns` | yes | — | — | no |
 | `get_contact` | yes | — | — | no |
 | `list_contacts` | yes | — | — | no |
+| `list_messages` | yes | — | — | no |
 | `upsert_contact` | no | no | **yes** | no |
 | `send_message` | no | no | **no** | yes |
 
 The one worth reading twice is `send_message`: it is the only tool that is not
 idempotent, because every call sends another SMS and bills another segment.
-A client should never retry it automatically.
+A client should never retry it automatically; after a timeout, check
+`list_messages` first.
 
 Annotations are hints. A client may ignore them, so they are not a substitute
 for confirming a send with the user.
