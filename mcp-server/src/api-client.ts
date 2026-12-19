@@ -10,6 +10,7 @@ export interface Campaign {
     name: string;
     type: string;
     status: string;
+    template_id?: string | null;
 }
 
 export interface Contact {
@@ -76,6 +77,35 @@ export interface GetContactParams {
 export interface SendMessageInput {
     contact_id: string;
     body: string;
+    idempotency_key?: string;
+}
+
+export interface PreviewMessageInput {
+    contact_id: string;
+    template_id?: string;
+    template_text?: string;
+    channel?: "sms" | "email";
+}
+
+export interface MessagePreview {
+    channel: "sms" | "email";
+    text: string;
+    /** SMS only, otherwise null. */
+    sms: {
+        segments: number;
+        encoding: "GSM-7" | "UCS-2";
+        length: number;
+        per_segment: number;
+        /** Characters that force UCS-2. Empty for GSM-7. */
+        non_gsm_characters: string[];
+        lookalikes_replaced: boolean;
+        too_long: boolean;
+        max_length: number;
+    } | null;
+    /** Variables with no data for this contact: they render as nothing. */
+    missing_variables: string[];
+    /** Placeholders that are not variables: they go out as literal text. */
+    unknown_variables: string[];
 }
 
 export type MessageStatus = "queued" | "sent" | "delivered" | "failed" | "received";
@@ -198,7 +228,12 @@ export class RemindloClient {
         }
 
         const formatted = campaigns
-            .map((c) => `- ${c.name} (ID: ${c.id}, Status: ${c.status})`)
+            .map(
+                (c) =>
+                    `- ${c.name} (ID: ${c.id}, Status: ${c.status}${
+                        c.template_id ? `, Template ID: ${c.template_id}` : ""
+                    })`
+            )
             .join("\n");
 
         return {
@@ -419,6 +454,7 @@ export class RemindloClient {
             contact_id: string;
             parts: number;
             channel: string;
+            replayed?: boolean;
         }>("/messages", {
             method: "POST",
             body: JSON.stringify(input),
@@ -435,14 +471,87 @@ export class RemindloClient {
             };
         }
 
+        const headline = data.replayed
+            ? "No new SMS was sent: this idempotency_key was already used for the same message, which is shown below."
+            : "SMS accepted for sending.";
+
         return {
             content: [
                 {
                     type: "text",
-                    text: `SMS accepted for sending.\nMessage ID: ${data.message_id}\nStatus: ${data.status || "queued"}\nSMS parts: ${data.parts ?? "unknown"}\nTo check delivery, call list_messages with this message_id.`,
+                    text: `${headline}\nMessage ID: ${data.message_id}\nStatus: ${data.status || "queued"}\nSMS parts: ${data.parts ?? "unknown"}\nTo check delivery, call list_messages with this message_id.`,
                 },
             ],
         };
+    }
+
+    /** Renders a template for one contact, with its SMS cost. Sends nothing. */
+    async previewMessage(
+        input: PreviewMessageInput
+    ): Promise<{ content: Array<{ type: string; text: string }> }> {
+        const data = await this.request<{
+            preview: MessagePreview;
+            contact: { id: string; name: string | null; has_phone: boolean };
+        }>("/messages/preview", {
+            method: "POST",
+            body: JSON.stringify(input),
+        });
+
+        if (!data.success) {
+            return {
+                content: [
+                    {
+                        type: "text",
+                        text: `Error: ${data.error?.message || "Failed to preview message"}`,
+                    },
+                ],
+            };
+        }
+
+        if (!data.preview) {
+            return {
+                content: [{ type: "text", text: "Error: No preview data in response" }],
+            };
+        }
+
+        let text = this.formatPreview(data.preview, data.contact?.name || "this contact");
+        if (data.contact?.has_phone === false && data.preview.channel === "sms") {
+            text += "\nThis contact has no phone number, so no SMS would actually go to them.";
+        }
+        return { content: [{ type: "text", text }] };
+    }
+
+    private formatPreview(p: MessagePreview, contactLabel: string): string {
+        const lines = [
+            `Preview for ${contactLabel} (nothing was sent):`,
+            "",
+            p.text || "(empty message)",
+            "",
+        ];
+        if (p.sms) {
+            const s = p.sms;
+            const alphabet = s.encoding === "GSM-7" ? "standard SMS alphabet" : "Unicode (UCS-2)";
+            lines.push(
+                `${s.segments} SMS credit${s.segments === 1 ? "" : "s"} · ${s.length} characters · ${alphabet} · up to ${s.per_segment} per segment`
+            );
+            if (s.non_gsm_characters.length > 0) {
+                lines.push(`Unicode because of: ${s.non_gsm_characters.slice(0, 10).join(" ")}`);
+            }
+            if (s.lookalikes_replaced) {
+                lines.push("Curly quotes or dashes were swapped for plain ones, which made it cheaper.");
+            }
+            if (s.too_long) {
+                lines.push(`Over ${s.max_length} characters: this SMS would not be sent.`);
+            }
+        }
+        if (p.missing_variables.length > 0) {
+            lines.push(`Empty for this contact (left out of the text): ${p.missing_variables.join(", ")}`);
+        }
+        if (p.unknown_variables.length > 0) {
+            const names = p.unknown_variables.map((v) => `{{${v}}}`).join(", ");
+            lines.push(`Not a known variable (would go out as written): ${names}`);
+        }
+        return lines.join("\n");
     }
 
     /**

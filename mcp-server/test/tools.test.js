@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import { tools, handleToolCall } from '../dist/tools.js';
 
-const TOOL_NAMES = ['list_campaigns', 'upsert_contact', 'get_contact', 'send_message', 'list_contacts', 'list_messages'];
+const TOOL_NAMES = ['list_campaigns', 'upsert_contact', 'get_contact', 'send_message', 'list_contacts', 'list_messages', 'preview_message'];
 
 /**
  * Run `fn` with a fetch that refuses to work, so a call that reaches the
@@ -105,7 +105,7 @@ describe('safety annotations', () => {
   });
 
   test('the read-only tools are marked read-only', () => {
-    for (const name of ['list_campaigns', 'get_contact', 'list_contacts', 'list_messages']) {
+    for (const name of ['list_campaigns', 'get_contact', 'list_contacts', 'list_messages', 'preview_message']) {
       assert.equal(byName(name).annotations.readOnlyHint, true, `${name} should be read-only`);
     }
   });
@@ -131,7 +131,7 @@ describe('safety annotations', () => {
 
   test('only send_message reaches outside the account', () => {
     assert.equal(byName('send_message').annotations.openWorldHint, true);
-    for (const name of ['list_campaigns', 'get_contact', 'list_contacts', 'list_messages', 'upsert_contact']) {
+    for (const name of ['list_campaigns', 'get_contact', 'list_contacts', 'list_messages', 'preview_message', 'upsert_contact']) {
       assert.equal(byName(name).annotations.openWorldHint, false, `${name} stays within the account`);
     }
   });
@@ -141,7 +141,7 @@ describe('safety annotations', () => {
     // false, but OpenAI's plugin scanner fills in the default (true) anyway
     // and labels the tool both read-only and destructive.
     // idempotentHint stays off read tools.
-    for (const name of ['list_campaigns', 'get_contact', 'list_contacts', 'list_messages']) {
+    for (const name of ['list_campaigns', 'get_contact', 'list_contacts', 'list_messages', 'preview_message']) {
       const { annotations } = byName(name);
       assert.equal(annotations.destructiveHint, false, `${name} must set destructiveHint: false`);
       assert.equal(annotations.idempotentHint, undefined, `${name} should not set idempotentHint`);
@@ -177,6 +177,32 @@ describe('handleToolCall validation', () => {
   test('send_message reports a missing body', async () => {
     const result = await withForbiddenFetch(() => handleToolCall('send_message', { contact_id: 'c1' }, 'k'));
     assert.match(textOf(result), /body is required/);
+  });
+
+  test('send_message passes idempotency_key on, and omits it when not given', async () => {
+    const original = globalThis.fetch;
+    const bodies = [];
+    globalThis.fetch = async (url, options) => {
+      bodies.push(JSON.parse(options.body));
+      return { status: 202, json: async () => ({ success: true, message_id: 'm1' }) };
+    };
+    try {
+      await handleToolCall('send_message', { contact_id: 'c1', body: 'Hi', idempotency_key: 'key-1' }, 'k');
+      await handleToolCall('send_message', { contact_id: 'c1', body: 'Hi' }, 'k');
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.deepEqual(bodies, [
+      { contact_id: 'c1', body: 'Hi', idempotency_key: 'key-1' },
+      { contact_id: 'c1', body: 'Hi' },
+    ]);
+  });
+
+  test('preview_message needs a contact and a template', async () => {
+    for (const args of [{ contact_id: 'c1' }, { template_text: 'Hi' }]) {
+      const result = await withForbiddenFetch(() => handleToolCall('preview_message', args, 'k'));
+      assert.match(textOf(result), /contact_id and one of template_id or template_text are required/);
+    }
   });
 
   test('an unknown tool name is reported rather than thrown', async () => {

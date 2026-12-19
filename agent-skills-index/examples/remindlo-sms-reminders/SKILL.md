@@ -48,8 +48,9 @@ If the user has not connected the MCP, point them at: <https://www.remindlo.co.u
 | `get_contact` | Fetch one contact by `id`, `phone` (E.164), or `email`. | Read-only. |
 | `list_contacts` | Search and filter contacts (pagination, tag filter, `is_recurrent` filter). | Read-only. |
 | `upsert_contact` | Create a new contact or update an existing one (matched by phone, then email). Optionally enrol in campaigns. | Writes. Not destructive — never deletes data. |
-| `send_message` | Send a one-time SMS to a contact. Paid plans only. | Writes + sends SMS. Costs the user money (£0.15–£0.18/segment, depending on pack size). |
-| `list_messages` | Read sent and received messages: delivery status, whether each was billed, and where it came from (campaign, reply, one-off). Filter by `message_id`, `contact_id` or `status`. | Read-only. Check it before resending: `send_message` is not idempotent. |
+| `send_message` | Send a one-time SMS to a contact. Paid plans only. | Writes + sends SMS. Costs the user money (£0.15–£0.18/segment, depending on pack size). Pass `idempotency_key` (a new UUID per message) so a retry cannot send twice. |
+| `list_messages` | Read sent and received messages: delivery status, whether each was billed, and where it came from (campaign, reply, one-off). Filter by `message_id`, `contact_id` or `status`. | Read-only. Check it before resending a message that was sent without an `idempotency_key`. |
+| `preview_message` | Show what a template says to one contact with its variables filled in, and what it costs: SMS credits, length, standard alphabet or Unicode (and which characters force Unicode), variables with no data for that contact, placeholders that are not variables. Takes `template_id` (campaigns list it) or `template_text` (a draft). | Read-only. Sends nothing, costs nothing, every plan. |
 
 Equivalent REST endpoints exist on `api.remindlo.co.uk/v1/*` if the user is scripting outside Claude.
 
@@ -58,7 +59,8 @@ Equivalent REST endpoints exist on `api.remindlo.co.uk/v1/*` if the user is scri
 Decision tree for common requests:
 
 - **"Did I send a reminder to X?"** → find the contact (`get_contact` or `list_contacts`), then `list_messages` with its `contact_id`. Each message shows its status (queued, sent, delivered, failed, or received for a reply), whether it was billed, and whether it came from a campaign, a reply or a one-off send. Messages sent before 3 September 2026 never moved past `sent`, so read `billed`, not `status`, to know whether one went out. If nothing was sent, `get_contact` helps explain why: consent off, no campaign enrolment, or no phone or email for the campaign's channel. It does not show reminders that are scheduled but not yet sent.
-- **"Did my SMS arrive?"** → `list_messages` with the `message_id` that `send_message` returned. Delivery receipts can take a few minutes. Never resend before checking: `send_message` is not idempotent and every call is billed.
+- **"Did my SMS arrive?"** → `list_messages` with the `message_id` that `send_message` returned. Delivery receipts can take a few minutes. If `send_message` timed out or gave an unclear answer, retry with the **same** `idempotency_key`: if the first call went through, the reply says no new SMS was sent. If that reply shows the message as failed and not billed, tell the user before sending it again with a **new** key. Without a key, never resend before checking: every keyless call is billed.
+- **"What will my reminder say to Anna, and how many credits?"** → find the contact, `list_campaigns` for the campaign's `template_id`, then `preview_message` with both. For wording the user is still drafting, pass it as `template_text` instead. Quote the rendered text and the credit count, and point out anything flagged: a curly quote, emoji or accented letter that forces Unicode (70 characters per SMS instead of 160), a variable with no data for this contact (it is left out), or a placeholder that is not a variable (it would go out as written). Cost differs per contact, since names and dates change the length. Variables are filled in only for campaign templates: a `send_message` body goes out exactly as written.
 - **"Add Sarah Smith, phone 07912345678, send her dental check-up reminders."** → `list_campaigns` first to find the right campaign id → normalise the phone to E.164 (`+447912345678` for a UK number — see below) → `upsert_contact` with `phone`, `first_name: "Sarah"`, `last_name: "Smith"`, `campaign_ids: [...]`, `marketing_consent: true`.
 - **"Mark John as a recurring annual customer, due 14 March 2027."** → `upsert_contact` with `next_due_at: "2027-03-14"`, `is_recurrent: true`, `recurrent_interval_value: 12`, `recurrent_interval_unit: "months"`. The schedule will auto-roll forward without manual updates.
 - **"Show me all customers who haven't been in for over a year."** → `list_contacts` with appropriate filter; if the platform doesn't expose the filter directly, fetch and filter client-side by `last_service_at`.
@@ -162,7 +164,7 @@ Mention pricing only when relevant. Plans are priced in GBP but Stripe Adaptive 
 - Overage: £0.15–£0.18 per SMS segment, depending on pack size.
 - Unused top-up SMS do not expire at renewal. They stay on the account for as long as the paid plan is active; only the included allowance resets. Credit ends with the subscription, so cancelling or moving to Free forfeits whatever is left.
 
-The free tier is **fine for trying the MCP** — `upsert_contact`, `get_contact`, `list_contacts` and `list_messages` work on every plan. `send_message` requires Starter or above.
+The free tier is **fine for trying the MCP** — `upsert_contact`, `get_contact`, `list_contacts`, `list_messages` and `preview_message` work on every plan. `send_message` requires Starter or above.
 
 ## Reference links
 

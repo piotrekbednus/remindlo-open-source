@@ -10,6 +10,7 @@ import {
     ListContactsParams,
     SendMessageInput,
     ListMessagesParams,
+    PreviewMessageInput,
 } from "./api-client.js";
 
 /**
@@ -24,8 +25,9 @@ import {
  *
  * The distinction that matters most here is `idempotentHint`. `upsert_contact`
  * converges on the same state however many times it runs, so a retry is safe.
- * `send_message` sends another SMS every time and bills another segment, so a
- * retry is not.
+ * `send_message` sends and bills another SMS every time unless the call carries
+ * an `idempotency_key`. The key is optional and the hint describes the tool, so
+ * the hint stays false.
  *
  * The read tools also say `destructiveHint: false`, although the spec calls it
  * meaningful only when `readOnlyHint` is false. OpenAI's plugin scanner fills
@@ -166,12 +168,12 @@ export const tools: Tool[] = [
     {
         name: "send_message",
         description:
-            "Send a one-time SMS message to a contact. The contact must have a phone number. Not idempotent: each call sends and bills a separate SMS, so after a timeout or an unclear result, check the contact's recent messages before sending again. Requires a paid plan; on the free plan the call returns an error. The message body must not exceed 1600 characters. Docs: https://www.remindlo.co.uk/help/mcp-server-claude-integration",
+            "Send a one-time SMS message to a contact. The contact must have a phone number. Each call sends and bills a separate SMS unless it carries an idempotency_key: a repeat call with the same key, contact and text returns the first result instead of sending again. After a timeout or an unclear result, retry with the same key, or check the contact's recent messages before sending again. Requires a paid plan; on the free plan the call returns an error. The message body must not exceed 1600 characters. Docs: https://www.remindlo.co.uk/help/mcp-server-claude-integration",
         annotations: {
             title: "Send a one-off SMS",
             readOnlyHint: false,
             destructiveHint: false,
-            // Every call sends another SMS and bills another segment,
+            // A call without an idempotency_key sends and bills another SMS,
             // so a client must never treat a retry as free.
             idempotentHint: false,
             openWorldHint: true,
@@ -187,6 +189,11 @@ export const tools: Tool[] = [
                 body: {
                     type: "string",
                     description: "SMS message text (max 1600 characters)",
+                },
+                idempotency_key: {
+                    type: "string",
+                    description:
+                        "Optional. A unique string for this one message, such as a UUID, at most 255 characters. Generate it once per message you intend to send and reuse it only when retrying that same message; a new message needs a new key. Reusing a key with a different contact or text is refused.",
                 },
             },
             required: ["contact_id", "body"],
@@ -230,6 +237,43 @@ export const tools: Tool[] = [
                 },
             },
             required: [],
+        },
+    },
+    {
+        name: "preview_message",
+        description:
+            "Show exactly what a message template would say to one contact, with its variables filled in, and what it would cost: SMS credits (segments), length, and whether the standard SMS alphabet or Unicode is used (and which characters force Unicode). Flags variables that are empty for this contact and placeholders that are not variables. Sends nothing, stores nothing, costs nothing. Use template_id for a campaign's template (campaigns list it) or template_text for a draft. Available on every plan.",
+        annotations: {
+            title: "Preview a message for a contact",
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+        },
+        inputSchema: {
+            type: "object",
+            properties: {
+                contact_id: {
+                    type: "string",
+                    description: "The contact to preview the message for (UUID).",
+                },
+                template_id: {
+                    type: "string",
+                    description:
+                        "A saved template's UUID, e.g. a campaign's template_id. Give this or template_text, not both.",
+                },
+                template_text: {
+                    type: "string",
+                    description:
+                        "Draft template text with variables in double curly braces, e.g. 'Hi {{first_name}}, your MOT is due on {{next_due_at_date}}.' Rendered the way campaigns render templates; a one-off SMS body is sent as written, without filling in variables. Max 5000 characters.",
+                },
+                channel: {
+                    type: "string",
+                    enum: ["sms", "email"],
+                    description:
+                        "Defaults to sms. A campaign can send the same template by SMS, by email or both; email has no SMS cost, so its preview has no SMS figures.",
+                },
+            },
+            required: ["contact_id"],
         },
     },
     {
@@ -395,7 +439,34 @@ export async function handleToolCall(
             }
 
             const input: SendMessageInput = { contact_id, body };
+            // Passed on as given: the API validates it. Dropping a malformed
+            // key here would turn a safe retry into a second SMS.
+            if (args.idempotency_key !== undefined) {
+                input.idempotency_key = args.idempotency_key as string;
+            }
             return await client.sendMessage(input);
+        }
+
+        case "preview_message": {
+            const input: PreviewMessageInput = {
+                contact_id: args.contact_id as string,
+                template_id: args.template_id as string | undefined,
+                template_text: args.template_text as string | undefined,
+                channel: args.channel as PreviewMessageInput["channel"],
+            };
+
+            if (!input.contact_id || (!input.template_id && !input.template_text)) {
+                return {
+                    content: [
+                        {
+                            type: "text",
+                            text: "Error: contact_id and one of template_id or template_text are required.",
+                        },
+                    ],
+                };
+            }
+
+            return await client.previewMessage(input);
         }
 
         case "list_messages": {

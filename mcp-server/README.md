@@ -68,7 +68,7 @@ Then configure Claude Desktop to use the global install:
 
 ### list_campaigns
 
-List all SMS campaigns available in your Remindlo account.
+List all SMS campaigns available in your Remindlo account, with the ID of each campaign's template.
 
 ```
 Example: "What campaigns do I have in Remindlo?"
@@ -118,7 +118,10 @@ Send a one-time SMS message to a contact. Requires a paid plan.
 
 **Required**:
 - `contact_id` - Contact UUID (use get_contact or list_contacts to find IDs)
-- `body` - SMS message text (max 1600 characters)
+- `body` - SMS message text (max 1600 characters). Sent exactly as written; variables are not filled in.
+
+**Optional**:
+- `idempotency_key` - A unique string for this one message, such as a UUID (max 255 characters). Retrying with the same key, contact and text returns the first result instead of sending and billing again. The same key with a different contact or text is refused.
 
 ```
 Example: "Send an SMS to John Smith saying his appointment is confirmed for tomorrow at 2pm"
@@ -142,6 +145,23 @@ Example: "Did the SMS I just sent to John Smith arrive?"
 ```
 
 Times are shown in UTC.
+
+### preview_message
+
+Show what a template would say to one contact, with its variables filled in, and how many SMS credits it would take. Sends nothing, costs nothing, and works on every plan.
+
+**Required**:
+- `contact_id` - Contact UUID
+- `template_id` or `template_text` - A saved template (`list_campaigns` shows each campaign's template ID), or draft text such as `Hi {{first_name}}, see you on {{next_due_at_date}}` (max 5000 characters). Give one, not both.
+
+**Optional**:
+- `channel` - `sms` (default) or `email`. An email preview has no SMS figures.
+
+The result also lists the characters that force Unicode (70 characters per SMS instead of 160), variables with no data for this contact, and placeholders that are not variables.
+
+```
+Example: "What will the Birthday campaign say to Maria Garcia, and how many credits will it use?"
+```
 
 ### list_contacts
 
@@ -240,13 +260,14 @@ action that costs money:
 | `get_contact` | yes | — | — | no |
 | `list_contacts` | yes | — | — | no |
 | `list_messages` | yes | — | — | no |
+| `preview_message` | yes | — | — | no |
 | `upsert_contact` | no | no | **yes** | no |
 | `send_message` | no | no | **no** | yes |
 
-The one worth reading twice is `send_message`: it is the only tool that is not
-idempotent, because every call sends another SMS and bills another segment.
-A client should never retry it automatically; after a timeout, check
-`list_messages` first.
+The one worth reading twice is `send_message`: without an `idempotency_key`,
+every call sends and bills another SMS. The key is optional, so the tool is
+still marked as not idempotent. After a timeout, retry with the same key; if the
+call had no key, check `list_messages` before sending again.
 
 Annotations are hints. A client may ignore them, so they are not a substitute
 for confirming a send with the user.

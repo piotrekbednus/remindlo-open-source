@@ -75,6 +75,19 @@ describe('listCampaigns', () => {
     assert.match(text, /paused/);
   });
 
+  test('shows the template id a preview needs, when there is one', async () => {
+    stubFetch({
+      success: true,
+      campaigns: [
+        { id: 'camp-1', name: 'A', type: 'recurring', status: 'running', template_id: 'tpl-1' },
+        { id: 'camp-2', name: 'B', type: 'recurring', status: 'running', template_id: null },
+      ],
+    });
+    const text = textOf(await new RemindloClient('k').listCampaigns());
+    assert.match(text, /ID: camp-1, Status: running, Template ID: tpl-1\)/);
+    assert.match(text, /ID: camp-2, Status: running\)/);
+  });
+
   test('points the user at the dashboard when there are no campaigns', async () => {
     stubFetch({ success: true, campaigns: [] });
     assert.match(textOf(await new RemindloClient('k').listCampaigns()), /No campaigns found/);
@@ -251,5 +264,72 @@ describe('sendMessage', () => {
     assert.match(text, /accepted for sending/);
     assert.match(text, /Message ID: m1/);
     assert.match(text, /list_messages/);
+  });
+
+  test('a replayed key is reported as no new SMS', async () => {
+    stubFetch({ success: true, message_id: 'm1', status: 'failed', parts: 1, replayed: true });
+    const text = textOf(
+      await new RemindloClient('k').sendMessage({ contact_id: 'c1', body: 'Hi', idempotency_key: 'key-1' }),
+    );
+    assert.match(text, /No new SMS was sent/);
+    assert.match(text, /Status: failed/);
+    assert.doesNotMatch(text, /accepted for sending/);
+  });
+});
+
+describe('previewMessage', () => {
+  const sms = {
+    segments: 2,
+    encoding: 'UCS-2',
+    length: 80,
+    per_segment: 67,
+    non_gsm_characters: ['ł', '🙂'],
+    lookalikes_replaced: false,
+    too_long: false,
+    max_length: 1600,
+  };
+
+  test('shows the text, the cost and everything flagged', async () => {
+    const calls = stubFetch({
+      success: true,
+      preview: {
+        channel: 'sms',
+        text: 'Hi Paweł 🙂 {{nme}}',
+        sms,
+        missing_variables: ['next_due_at_date'],
+        unknown_variables: ['nme'],
+      },
+      contact: { id: 'c1', name: 'Paweł Nowak', has_phone: false },
+    });
+    const text = textOf(await new RemindloClient('k').previewMessage({ contact_id: 'c1', template_id: 't1' }));
+
+    assert.equal(calls[0].url, 'https://api.remindlo.co.uk/v1/messages/preview');
+    assert.equal(calls[0].options.method, 'POST');
+    assert.deepEqual(JSON.parse(calls[0].options.body), { contact_id: 'c1', template_id: 't1' });
+    assert.match(text, /Preview for Paweł Nowak \(nothing was sent\)/);
+    assert.match(text, /2 SMS credits · 80 characters · Unicode \(UCS-2\) · up to 67 per segment/);
+    assert.match(text, /Unicode because of: ł 🙂/);
+    assert.match(text, /Empty for this contact.*next_due_at_date/);
+    assert.match(text, /Not a known variable.*\{\{nme\}\}/);
+    assert.match(text, /no phone number/);
+  });
+
+  test('an email preview has no SMS figures', async () => {
+    stubFetch({
+      success: true,
+      preview: { channel: 'email', text: 'Hi', sms: null, missing_variables: [], unknown_variables: [] },
+      contact: { id: 'c1', name: null, has_phone: false },
+    });
+    const text = textOf(
+      await new RemindloClient('k').previewMessage({ contact_id: 'c1', template_text: 'Hi', channel: 'email' }),
+    );
+    assert.match(text, /Preview for this contact/);
+    assert.doesNotMatch(text, /credit|phone number/);
+  });
+
+  test('surfaces an API error', async () => {
+    stubFetch({ success: false, error: { code: 'TEMPLATE_NOT_FOUND', message: 'Template not found' } });
+    const text = textOf(await new RemindloClient('k').previewMessage({ contact_id: 'c1', template_id: 't1' }));
+    assert.match(text, /Error: Template not found/);
   });
 });

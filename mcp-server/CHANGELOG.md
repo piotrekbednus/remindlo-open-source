@@ -4,6 +4,23 @@ All notable changes to `@remindlo/mcp-server`.
 
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0]
+
+### Added
+
+- **`preview_message`.** Shows what a template says to one contact, with its
+  variables filled in, and what it costs in SMS credits. Flags characters that
+  force Unicode, variables with no data for that contact, and placeholders that
+  are not variables. Takes a saved template (`template_id`) or draft text
+  (`template_text`). Read-only, sends nothing, available on every plan.
+- **`idempotency_key` on `send_message`.** Optional. Retrying with the same key,
+  contact and text returns the first result instead of sending and billing
+  again, and the reply says that no new SMS was sent.
+- **`list_campaigns` shows each campaign's template ID**, for use with
+  `preview_message`.
+
+The remote server at `mcp.remindlo.co.uk` has the same changes.
+
 ## [1.3.0]
 
 ### Added
